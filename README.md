@@ -2,6 +2,10 @@
 
 An explainable, recruiter-ready AI resume screening web app. Upload a **sample PDF resume** and paste a **job description** to get a calibrated **AI-generated match score** (`0–100%`) with reasoning, strengths, skill gaps, and **supporting resume quotes verified verbatim in Python**.
 
+> **Live Demo:** https://proofscreen-ai-resume-screener.vercel.app/  
+> **Backend API Health:** https://proofscreen-ai-resume-screener.onrender.com/api/v1/health  
+> **API Docs:** https://proofscreen-ai-resume-screener.onrender.com/docs
+
 > **Public Demo Notice:** This project has no login system. Upload **sample resumes only**—never real personal documents. Automated PII redaction is **best-effort**.
 
 ---
@@ -16,7 +20,7 @@ flowchart LR
     PDF --> PII["Best-Effort PII &<br/>Demographic Redaction"]
     PII --> LLM["Google Gemini API<br/>(Structured JSON, GEMINI_MODEL)"]
     LLM --> SCORE["Quote Verifier &<br/>Requirement Coverage Breakdown"]
-    SCORE --> DB[("PostgreSQL<br/>(Neon)")]
+    SCORE --> DB[("PostgreSQL<br/>(Render)")]
     DB --> API
 ```
 
@@ -26,7 +30,7 @@ flowchart LR
 2. **AI match score + transparent requirement coverage** — Google Gemini generates a calibrated `0–100%` `match_score` with reasoning based on holistic fit and requirement depth. Python also computes a supporting coverage breakdown (`must_have = 3`, `nice_to_have = 1`; `met = 1.0`, `partial = 0.5`, `missing = 0.0`) so recruiters can inspect every point.
 3. **Fairer screening (best-effort)** — Strips detectable names, emails, phones, social links, addresses, ages, genders, pronouns, and photo references **before** calling Gemini. Embedded PDF images are dropped by text-only extraction. Redaction metadata stores **counts only**.
 4. **Targeted interview questions** — Generates practical, skill-based interview questions focused on each candidate's identified gaps, with one-click copy.
-5. **Candidate ranking** — Screening multiple resumes against the same job description automatically groups them under the same job hash, ranked by highest score and fewest unverified quotes.
+5. **Candidate ranking & inline resume viewer** — Unified Ranking leaderboard ordered by highest score and fewest unverified quotes with a job-role filter, plus an inline PDF viewer modal loading the original resume stored in PostgreSQL.
 
 ---
 
@@ -35,11 +39,11 @@ flowchart LR
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 18, TypeScript (strict), Vite, Tailwind CSS, TanStack Query v5, React Router v6 |
-| **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, `psycopg` v3, `pypdf`, `slowapi` |
+| **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, `psycopg` v3, `pypdf`, `slowapi`, `httpx` |
 | **AI** | Google Gemini API (`google-genai` SDK) with structured JSON schema output (`GEMINI_MODEL`) |
-| **Database** | PostgreSQL (local or Neon) |
+| **Database** | PostgreSQL (local or Render PostgreSQL) |
 | **Quality** | Ruff, pytest (Gemini mocked), ESLint, Prettier, GitHub Actions CI |
-| **Deployment** | Vercel (frontend), Render (backend), Neon (database) |
+| **Deployment** | Vercel (frontend), Render (backend & PostgreSQL) |
 
 ---
 
@@ -51,8 +55,10 @@ flowchart LR
 | `POST` | `/api/v1/screenings` | Upload PDF + job description (rate-limited, max 5 MB) |
 | `GET` | `/api/v1/screenings` | Paginated screening history (no PDF blobs or raw text) |
 | `GET` | `/api/v1/screenings/{id}` | Full breakdown, evidence quotes, verification flags, interview questions |
+| `GET` | `/api/v1/screenings/{id}/resume` | Inline PDF stream of the stored candidate resume |
 | `DELETE` | `/api/v1/screenings/{id}` | Delete screening and clean up orphaned resume/job rows |
-| `GET` | `/api/v1/jobs/{job_id}/ranking` | Ranked candidates for a job description |
+| `GET` | `/api/v1/rankings?role=` | Unified candidate ranking leaderboard with optional role filter |
+| `GET` | `/api/v1/jobs/{job_id}/ranking` | Ranked candidates for a specific job description |
 
 ---
 
@@ -88,7 +94,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 alembic upgrade head
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --reload-dir app
 ```
 
 API docs will be available at `http://localhost:8000/docs`.
@@ -127,20 +133,21 @@ npm run build
 
 ---
 
-## Deployment (Neon + Render + Vercel)
+## Deployment (Render + Vercel)
 
-1. **Database — Neon**
-   - Create a free PostgreSQL project on [Neon](https://neon.tech) and copy the connection string (`postgresql://...?sslmode=require`).
+1. **Database — Render PostgreSQL**
+   - Create a free PostgreSQL database on [Render](https://render.com) and copy its **Internal Database URL** (or External Database URL if connecting from outside Render).
    - The backend automatically converts `postgres://` / `postgresql://` to `postgresql+psycopg://`.
 
 2. **Backend — Render**
    - Connect your GitHub repo to [Render](https://render.com) and deploy using the included `render.yaml` Blueprint (or create a Python Web Service with Root Directory `backend`).
-   - Set environment variables: `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and `FRONTEND_ORIGINS` (your Vercel URL, e.g. `https://proofscreen.vercel.app`).
-   - Start command runs `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+   - Set environment variables: `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and `FRONTEND_ORIGINS` (`https://proofscreen-ai-resume-screener.vercel.app`).
+   - Build command: `pip install --upgrade pip && pip install .`
+   - Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 
 3. **Frontend — Vercel**
    - Import the repo into [Vercel](https://vercel.com) with Root Directory `frontend`.
-   - Set `VITE_API_BASE_URL` to `https://<your-render-service>.onrender.com/api/v1`.
+   - Set `VITE_API_BASE_URL` to `https://proofscreen-ai-resume-screener.onrender.com/api/v1`.
    - `frontend/vercel.json` handles SPA client-side routing automatically.
 
 ---
